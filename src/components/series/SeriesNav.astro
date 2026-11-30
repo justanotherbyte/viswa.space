@@ -11,6 +11,8 @@ const items = flatten(root).slice(1);
 
 // Written out explicitly so Tailwind's static scanner picks them up.
 const indentClass = ['', '', 'pl-5', 'pl-10', 'pl-14'];
+// Monospace font, so ch fits two-digit parts exactly: "10", "1.10", "1.2.10".
+const numberCols = ['', 'grid-cols-[2ch_minmax(0,1fr)]', 'grid-cols-[4ch_minmax(0,1fr)]', 'grid-cols-[6ch_minmax(0,1fr)]'];
 ---
 
 <nav aria-label="Series chapters" class="text-sm">
@@ -30,8 +32,8 @@ const indentClass = ['', '', 'pl-5', 'pl-10', 'pl-14'];
 							href={isGroup(n) ? undefined : `/projects/${n.entry.id}`}
 							aria-current={current ? 'page' : undefined}
 							class:list={[
-								'grid duration-200',
-								depth(n) === 1 ? 'grid-cols-[1.25rem_minmax(0,1fr)]' : 'grid-cols-[2.25rem_minmax(0,1fr)]',
+								'grid gap-x-2 duration-200',
+								numberCols[depth(n)] ?? numberCols[3],
 								current
 									? 'text-blue-600 dark:text-blue-400'
 									: isGroup(n)

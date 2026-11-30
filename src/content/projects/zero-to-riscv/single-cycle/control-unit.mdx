@@ -1,0 +1,148 @@
+---
+title: "Control Unit"
+order: 10
+---
+
+import ZoomImage from '../../../../components/ZoomImage.astro';
+import controlUnitSchematic from '../../../../assets/articles/zero-to-riscv/control-unit-schematic.png';
+
+Up until now, we've been manually asserting control signals such as `alu_src`, `pc_src`, `imm_src` etc. In a real processor, this is actually the job of what's called a **Control Unit**.
+
+We've been manually deciding in our `test_instruction_flow` data path test how to these control signals to get the data path to correctly execute our instructions, however, the control unit uses information from the instruction bits to decide how to assert these signals, particularly, the `funct7`, `funct3` and `opcode` bits in our instruction.
+
+I've recently been relying more and more on the [RISC-V Documentation](https://docs.riscv.org) rather than the Harris & Harris book to implement hardware on our RV32I core, and this article (and hopefully some of the previous ones too) will/have reflect(ed) this.
+
+> [!NOTE]
+> This entire page will rely heavily on page 585 of the [unprivileged ISA PDF](https://docs.riscv.org/reference/isa/_attachments/riscv-unprivileged.pdf). I recommend you have it open as you read.
+
+# Opcodes
+
+The first step in designing our control unit is understanding how we can interpret what instructions are actually being executed. I went with more of a "infer as you go" approach to try and find patterns that would help identify the instruction.
+
+
+Looking at the *RV32I Base Instruction Set* table on page 585, we can see that the opcodes can tell us what kind of instruction it is. Namely:
+
+```verilog
+typedef enum logic [6:0] {
+  BRANCH = 7'b1100011,
+  STORE = 7'b0100011,
+  IMMEDIATE = 7'b0010011,
+  REGISTER = 7'b0110011,
+  LOAD = 7'b0000011
+} opcode_t;
+```
+
+There are more, but my RV32I core supports just these for now. Looking at the `R/I` type instructions, it's clear we're missing support for some of these operations. The ISA supports instructions such as `XOR`, `SRL`, `SRA` etc. Our ALU doesn't support these operations *yet*.
+
+We may have found how to identify the *type* of instruction, but lets make sure our core can execute it first.
+
+# Extending our ALU
+
+Currently, our ALU only supports addition, subtraction, bitwise and, bitwise or and set less than. It uses a 3-bit control signal but to add more operations, we need to have a 4-bit control.
+
+```verilog
+typedef enum logic [3:0] {
+  ADD  = 4'b0000,
+  SUB  = 4'b1000,
+  SLL  = 4'b0001,
+  SLT  = 4'b0010,
+  SLTU = 4'b0011,
+  XOR  = 4'b0100,
+  SRL  = 4'b0101,
+  SRA  = 4'b1101,
+  OR   = 4'b0110,
+  AND  = 4'b0111
+} alu_ctrl_t;
+
+
+module alu (
+  input logic [31:0] src_a,
+  input logic [31:0] src_b,
+  input logic [3:0] ctrl,
+  output logic [31:0] result,
+  output logic zero
+);
+
+  alu_ctrl_t alu_ctrl;
+  assign alu_ctrl = alu_ctrl_t'(ctrl);
+
+  // a nice outcome of the RV32I spec is that we can encode
+  // the alu ctrl as {funct7_5, funct3} from the control unit
+  always_comb begin : mux_alu
+    case (alu_ctrl)
+      ADD: result = src_a + src_b;                                // add
+      SUB: result = src_a - src_b;                                // sub
+      SLL: result = src_a << src_b[4:0];                          // sll
+      SLT: result = {31'b0, $signed(src_a) < $signed(src_b)};     // slt
+      SLTU: result = {31'b0, src_a < src_b};                       // sltu
+      XOR: result = src_a ^ src_b;                                // xor
+      SRL: result = src_a >> src_b[4:0];                          // srl
+      SRA: result = $signed(src_a) >>> src_b[4:0];                // sra
+      OR: result = src_a | src_b;                                // or
+      AND: result = src_a & src_b;                                // and
+      default: result = 32'b0;
+    endcase
+  end
+
+  assign zero = (result == 32'b0);
+
+endmodule
+```
+
+It's also here where I noticed that the Harris & Harris book has a `zero` output. It's usefulness will become clear soon, but for now its enough to know that it exists.
+
+Exploring some more language features, I decided to use an `enum` for the `alu_ctrl_t` type here. In other kind of languages it's common to use an enum for this kind of data, and I was pleased that SystemVerilog has it.
+
+# Building our Control Unit
+
+Now that I managed to find a pattern for our opcodes and successfully extended my ALU, it was time to begin writing our control unit.
+
+I chose to look at each of the 5 currently supported types of instructions first, and what the potential control signals would be. I'll cover Register and Branch type instructions, the rest were pretty similar in nature and didn't require much thought.
+
+## R-Type Instructions (Register)
+
+We know for R-type instructions, we read from a register and write to a register. We don't write to data memory. Hence, we know `reg_file_WE` needs to be asserted HIGH and `data_mem_WE` LOW. Since we're not reading from data memory, `result_src = 0`, i.e, we want the result directly from the ALU.
+
+This isn't a branch instruction, so we simply want to increment the program counter by `+4`, hence `pc_src = 0`.
+
+We don't have an immediate value, so we want the second operand into our ALU to be our second source register, hence, `alu_src = 0`. This also means we don't care what `imm_src` is, hence `imm_src = 'x`.
+
+Choosing `alu_ctrl` is the interesting part. The `funct3` and `funct7` fields can help us here. If you stare enough at the table (I stared a bit too long), you realize you can encode your `alu_ctrl` bits such that `{funct7[5], funct3}` results in the correct ALU operation you need!
+
+## B-Type Instructions (Branch)
+
+Let's tackle the most important control signal first, `pc_src`. Branch instructions have two parts, branching to a new instruction address and the condition on them. `pc_src` is the control signal that controls whether we use a "branched" instruction address or the normal offset `+4`.
+
+Again, using `funct3`, we know which specific branch instruction it is. From `funct3` we can figure out what ALU operation we need. Each ALU operation comes in branch instruction pairs: `beq` and `bne` use `SUB`, `blt` and `bge` use `SLT`, and `bltu` and `bgeu` use `SLTU`. I stared long enough (yet again), and realized the top two bits of `funct3` pick the pair: `alu_ctrl = {~funct3[2], 1'b0, funct3[2:1]}`. The `~funct3[2]` sets the top bit for `beq` and `bne`, which turns `4'b0000` (`ADD`) into `4'b1000` (`SUB`).
+
+A pattern I noticed though, is for each pair, you could set `pc_src` accordingly by looking at the ALU's `zero` output and `funct3[0]`. For `beq` and `bne`, `funct3[0]` was exactly opposite of what you'd expect `alu.zero` to be should a branch occur. For the `SLT` pairs it flips: `slt` returns 1 when `a < b`, so `blt` branches when `zero` is 0, which matches `funct3[0]`. `funct3[2]` tells us which case we're in, since it's 0 for `beq` and `bne` and 1 for the rest.
+
+Expressed in pseudo-cpp the condition looked as so:
+
+```cpp
+void branch(const Instruction* instruction) {
+  if (instruction->type == BRANCH) {
+    bool funct3_0 = instruction->funct3 & 1;
+    bool funct3_2 = (instruction->funct3 >> 2) & 1;
+
+    if (!funct3_2) {
+      // beq: branch when zero == 1, bne: branch when zero == 0
+      pc_src = alu.zero != funct3_0;
+    } else {
+      // blt/bltu: branch when a < b, so result == 1 and zero == 0
+      // bge/bgeu: branch when a >= b, so result == 0 and zero == 1
+      pc_src = alu.zero == funct3_0;
+    }
+  }
+}
+```
+
+Both branches of that `if` collapse into a single XOR in the actual RTL:
+
+```verilog
+assign pc_src = (opcode == BRANCH) & (zero ^ funct3[0] ^ funct3[2]);
+```
+
+The remaining control signals should be pretty self-explanatory so I leave it as an exercise to the reader :^)
+
+<ZoomImage src={controlUnitSchematic} alt="caption=Elaborated view on Vivado with the control unit now controlling the signals for our data path" />

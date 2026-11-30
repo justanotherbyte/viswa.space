@@ -1,7 +1,7 @@
-// A fenced block whose meta has `diff` (```verilog diff) marks changed lines with a
-// leading "+" (added) or "-" (dimmed context, shown but not a removal). The marker is stripped so highlight.js sees
+// A fenced block whose meta has `diff` (```verilog diff) marks lines with a leading
+// "+" (the focus) or "-" (context shown dimmed around the focus). The marker is stripped so highlight.js sees
 // plain code, and <pre data-diff> keeps one char per line: "+", "-" or ".".
-// CodeDiff.astro reads it after highlighting to dim and fold the unchanged lines.
+// CodeDiff.astro reads it after highlighting to dim context and fold unmarked lines.
 type El = { type: string; tagName?: string; value?: string; data?: { meta?: string }; properties?: Record<string, unknown>; children?: El[] };
 
 export function rehypeCodeDiff() {

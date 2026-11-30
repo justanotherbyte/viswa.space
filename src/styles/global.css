@@ -175,9 +175,11 @@ a.link-chip:hover {
 	}
 }
 
-/* Diff code blocks (```lang diff, see src/lib/rehype-code-diff.ts and
-   CodeDiff.astro). Only changed lines show until a fold row is clicked; then
-   unchanged lines show dimmed and come back up on hover. */
+/* Focus code blocks (```lang diff, see src/lib/rehype-code-diff.ts and
+   CodeDiff.astro). "+" lines are the focus: full syntax color on a blue band.
+   "-" lines are context: dimmed and desaturated so the focus reads first.
+   Unmarked lines fold away until a fold row is clicked, then show dimmer still.
+   Hovering the block lifts context back toward full color for reading. */
 /* .hljs in the theme sets display: block on the code; out-rank it. */
 pre[data-diff] code.hljs {
 	display: grid;
@@ -186,41 +188,37 @@ pre[data-diff] code.hljs {
 
 .diff-line {
 	display: block;
-	position: relative;
 	margin-inline: -1em;
 	padding-inline: 1em;
-	transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+	transition:
+		opacity 200ms var(--ease-out),
+		filter 200ms var(--ease-out);
 }
 
 .diff-line[hidden] {
 	display: none;
 }
 
+.diff-line[data-kind="+"] {
+	background: color-mix(in oklab, var(--color-blue-500) 6%, transparent);
+}
+
+.diff-line[data-kind="-"] {
+	opacity: 0.5;
+	filter: grayscale(1);
+}
+
 .diff-line[data-kind="."] {
-	opacity: 0.4;
+	opacity: 0.3;
+	filter: grayscale(1);
 }
 
 /* Touch devices keep :hover after the tap that unfolds, which would undo the dim. */
 @media (hover: hover) {
-	pre[data-diff]:hover .diff-line[data-kind="."] {
+	pre[data-diff]:hover .diff-line:is([data-kind="-"], [data-kind="."]) {
 		opacity: 0.8;
+		filter: none;
 	}
-}
-
-.diff-line[data-kind="+"] {
-	background: color-mix(in oklab, var(--color-blue-500) 10%, transparent);
-}
-
-/* "-" marks a dimmed context line, not a removal: no tint, no marker. */
-.diff-line[data-kind="-"] {
-	opacity: 0.35;
-}
-
-.diff-line[data-kind="+"]::before {
-	position: absolute;
-	left: 0.3em;
-	content: attr(data-kind);
-	color: var(--color-blue-500);
 }
 
 .diff-fold {
@@ -233,7 +231,6 @@ pre[data-diff] code.hljs {
 	font: inherit;
 	font-size: 0.75rem;
 	color: var(--color-zinc-500);
-	background: color-mix(in oklab, var(--color-zinc-500) 8%, transparent);
 }
 
 .diff-fold:hover {

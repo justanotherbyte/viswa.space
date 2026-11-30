@@ -1,7 +1,7 @@
 ---
 // Renders <pre data-diff> blocks (src/lib/rehype-code-diff.ts) after highlight.js:
-// only changed lines show; each run of unchanged lines folds into a row, and clicking
-// any row unfolds the whole file with the unchanged lines dimmed. Place after hljs.highlightAll().
+// focus (+) and context (-) lines show; each run of unmarked lines folds into a row, and
+// clicking any row unfolds the whole file with the unmarked lines dimmed. Place after hljs.highlightAll().
 ---
 
 <script is:inline>
@@ -50,7 +50,8 @@
 					const fold = document.createElement("button");
 					fold.type = "button";
 					fold.className = "diff-fold";
-					fold.textContent = `${n} unchanged line${n > 1 ? "s" : ""}`;
+					fold.textContent = `${n} more line${n > 1 ? "s" : ""}`;
+					fold.ariaLabel = "Show all lines";
 					fold.onclick = expand;
 					folds.push(fold);
 					code.append(fold);
