@@ -1,0 +1,203 @@
+---
+title: "Synthesis #1"
+order: 11
+---
+
+import ZoomImage from '../../../../components/ZoomImage.astro';
+import SetupHold from '../../../../components/riscv/SetupHold.astro';
+import vivadoIoPlanning from '../../../../assets/articles/zero-to-riscv/vivado-io-planning.png';
+import artyGpio from '../../../../assets/articles/zero-to-riscv/arty-a7-gpio.png';
+import vivadoCreateClock from '../../../../assets/articles/zero-to-riscv/vivado-create-clock.png';
+import vivadoTimingFailed from '../../../../assets/articles/zero-to-riscv/vivado-timing-failed.png';
+import vivadoTimingSummary from '../../../../assets/articles/zero-to-riscv/vivado-timing-summary.png';
+import vivadoWorstPath from '../../../../assets/articles/zero-to-riscv/vivado-worst-path.png';
+import vivadoClockingWizard from '../../../../assets/articles/zero-to-riscv/vivado-clocking-wizard.png';
+import vivadoClockingWizard75 from '../../../../assets/articles/zero-to-riscv/vivado-clocking-wizard-75mhz.png';
+import vivadoTimingMet from '../../../../assets/articles/zero-to-riscv/vivado-timing-met.png';
+
+Now is a good time to try and synthesise our basic RV32I core and put it onto an FPGA. I have an [Arty A7-100T](https://digilent.com/shop/arty-a7-100t-artix-7-fpga-development-board/), so I'll be using [Vivado](https://www.amd.com/en/products/software/adaptive-socs-and-fpgas/vivado.html).
+
+I thought now would be a good time to try our first synthesis because our RV32I core hasn't become too involved yet, and I wanted exposure to the various timing errors you could encounter during synthesis early (and trust me there will be - I expect many setup time errors).
+
+This article will be a little different. Most of my other articles were written post/during implementation, but this stage is important, so I'll be putting some of my thoughts here before I do anything.
+
+# Goals
+
+I'd like to set out some goals for synthesis. I'd like to obviously encounter and solve timing errors, but I'd also like to adapt my instruction memory to be programmable over UART (I own a USB-UART cable so I'd like to try using that) and write my own little programmer/bootloader in C++.
+
+# Initial Synthesis
+
+I hit the *Run Synthesis* button in Vivado, it took a few seconds and opened up my synthesised design. I know from some previous videos I've watched about Vivado that I should be able to choose which physical hardware pins on my FPGA package and dev board map to what ports in my RTL. After some googling and some youtube video watching, I found that this view is actually called I/O Planning in Vivado.
+
+<ZoomImage src={vivadoIoPlanning} alt="caption=I/O Planning view in Vivado, mapping clk to E3 and reg_w_led to H5" />
+
+> [!NOTE]
+> I added a `reg_w_led` output port to my `riscv` top-level module, because I've read online that if there's no output, Vivado can optimise away your entire design if there's nothing to change/assert.
+
+It was here that I figured out how to set my RTL ports to physical IO on the board. After some reading of the Digilent docs I found that the `100MHz` crystal on my Arty A7 is tied to `E3` on the actual Artix package.
+
+The pin for each button, switch and LED comes from the GPIO diagram in the [Arty A7 Reference Manual](https://digilent.com/reference/programmable-logic/arty-a7/reference-manual). From this I could read off that we have four single colour LEDs on pins `H5`, `J5`, `T9` and `T10`. I chose `H5` (no particular reason).
+
+<ZoomImage src={artyGpio} alt="caption=Arty A7 GPIO pinout, from the Digilent Arty A7 Reference Manual" />
+
+Following the [Digilent Video](https://www.youtube.com/watch?v=KoljXGho5KY), I learnt that the next step was to setup my timing constraints and my clocks.
+
+<ZoomImage src={vivadoCreateClock} alt="caption=Create Clock constraint for riscv_clk, a 10ns period (100MHz) in riscv_pinout.xdc" />
+
+Okay awesome! I've setup my clock now and run synthesis. The next step is *Implementation*. This is where it becomes interesting.
+
+<ZoomImage src={vivadoTimingFailed} alt="caption=Bam! Timing errors!" />
+
+As expected I hit timing violations. Why did I even expect this? Let's briefly pause to discuss timing.
+
+## Why expect timing violations?
+
+First let's re-define a *single-cycle* processor: a processor where an instruction takes exactly one clock cycle to execute. This means your processor's speed is limited by the speed of your slowest instruction.
+
+Okay so knowing this and the fact that my Arty board has a 100MHz crystal on it, I kind of expected to see some setup or hold time violations. What are these?
+
+### Setup & Hold time
+
+<SetupHold caption="Data must not change inside the shaded window around each rising edge: t_setup before it and t_hold after it. The red lines change inside a window." />
+
+Setup and Hold times are pretty crucial to understand, and so I'll explain them simply so that anyone can understand.
+
+- Setup Time: The amount of the time before a clock edge that a value needs to be stable for such that remaining nodes settle.
+- Hold time: how long after the clock edge the input must stay stable, so the new/next value doesn't overwrite the one being currently captured.
+
+Violating setup time or hold time can cause metastability, where you have an unstable output state that behaves unpredictably.
+
+A setup time violation generally means that a logic path is too slow for the clock period, where as, a hold time violation means a path is too fast: the next value arrives before the current one has a change to be correctly captured.
+
+At 100MHz and a single-cycle architecture, it was kind of an obvious gut feeling for me that my logic's critical path was too slow for the setup time required or that there was a logic path (likely my shortest path, but not necessarily) that was too fast, causing a hold time violation.
+
+## Okay so what's the fix?
+
+If I actually wanted my RV32I core to run at 100MHz right away, I'd have jumped straight to a multi-cycled or pipelined core.
+
+Let's look at the actual timing summary provided by Vivado.
+
+<ZoomImage src={vivadoTimingSummary} alt="caption=Design Timing Summary: WNS of -3.170ns with 258 failing setup endpoints, and no hold failures" />
+
+Okay so looking at this, this tells me that we have only setup time violations, with our worst violation being `WNS = -3.170 ns`, meaning our worst path is 3.17ns too slow, or, it's data arrives 3.17ns after it was required.
+
+<ZoomImage src={vivadoWorstPath} alt="caption=The worst path: 12.568ns of data path delay against a 10ns requirement, starting and ending at the instruction memory BRAM" />
+
+With this information, I inferred that a clock period of approximately `10ns + 3.17ns = 13.17ns` or 13.2 ns would probably solve our timing violations. This gives us a clock frequency of approximately 75.93MHz. We'll use 75 MHz to be safe.
+
+But the main question I had now was my Arty board only had a 100 MHz clock on it. So how do I generate a 75 MHz clock? I thought back to my embedded work (STM32 I'm looking at you), and remembered PLLs. After doing some research, I found out there is effectively a version of a PLL - Xilinx's MMCM or Mixed-Mode Clock Manager.
+
+<ZoomImage src={vivadoClockingWizard} alt="caption=The Clocking Wizard IP (clk_wiz 6.0) in Vivado's IP Catalog" />
+
+<ZoomImage src={vivadoClockingWizard75} alt="caption=Clocking Wizard output clocks: clk_out1 set to 75MHz, with reset and locked enabled" />
+
+Okay awesome! We've setup our PLL clock. Now, we use the `clk_out1` port of this IP block as our block:
+
+```verilog diff
+-module riscv(input clk, output logic reg_w_led);
+  logic [31:0] instr;
+  logic reg_file_WE, data_mem_WE, zero, result_src, alu_src, pc_src;
+  logic [3:0] alu_ctrl;
+  logic [1:0] imm_src;
+  logic [6:0] op;
+  logic funct7_5;
+  logic [2:0] funct3;
+
+
+  assign op = instr[6:0];
+  assign funct7_5 = instr[30];
+  assign funct3 = instr[14:12];
+  assign reg_w_led = reg_file_WE;
+
++  logic rst;
++  logic pll_clk, locked;
++
++  assign rst = !locked;
++
++  clk_wiz_0 u_clk (
++    .clk_in1(clk),
++    .clk_out1(pll_clk),
++    .locked(locked),
++    .reset(1'b0)
++  );
+
+  data_path data_path (.*, .clk(pll_clk));
+  control_unit control_unit (.*);
+
+endmodule
+```
+
+I've also introduced a reset to my logic here. It's usually a good idea to hold your logic till the clock settles (i.e is locked). My reset is probably not the most ideal but it simple: I've set it up so that `ins_mem` doesn't perform any writes to its memory when `rst` is HIGH and `reg_file_WE` and `data_mem_WE` are both LOW when `rst` is HIGH.
+
+<ZoomImage src={vivadoTimingMet} alt="caption=Timing met at 75MHz: WNS of 0.055ns and no failing endpoints" />
+
+Now we can see our timing's been met! No timing violations!
+
+## Loading instructions
+
+At the moment I've gone with something super jank: wiring an LED to the register file's write enable. I've put together some instructions to effectively perform a loop of blinking the LED by pulling `reg_file_WE` HIGH appropriately.
+
+Of course, my bootloader hasn't been written yet, so I've just used an `initial` block to load the instructions in from a `program.mem` file using `$readmemh`.
+
+> [!NOTE]
+> Adding this initial block actually led to another setup time violation. I fixed it by adjusting my PLL clock frequency from 75MHz to 74MHz. The WNS was 0.122ns so a quick calculation gave me that just above 74MHz would've been fine, but I gave it some buffer.
+
+## Verifying it works
+
+Okay! After generating the bit stream and programming my Arty A7-100T, I saw it flash correctly, but obviously my approach of blinking an LED whenever `reg_file_WE` is HIGH wouldn't work, it'd be too fast for me to see.
+
+So instead I went with a different approach (note I've renamed my outputs here):
+
+```verilog diff
+-module riscv(
+-  input logic clk,
+-  input logic sw1,
+-  output logic ld4,
+-  output logic ld5
+-);
+  logic [31:0] instr;
+  logic reg_file_WE, data_mem_WE, zero, result_src, alu_src, pc_src;
+  logic [3:0] alu_ctrl;
+  logic [1:0] imm_src;
+  logic [6:0] op;
+  logic funct7_5;
+  logic [2:0] funct3;
+
+
+  assign op = instr[6:0];
+  assign funct7_5 = instr[30];
+  assign funct3 = instr[14:12];
+
+  logic rst;
+  logic pll_clk, locked;
+
+  assign rst = !locked;
+
+  clk_wiz_0 u_clk (
+    .clk_in1(clk),
+    .clk_out1(pll_clk),
+    .locked(locked),
+    .reset(1'b0)
+  );
+
++  logic [31:0] jump_count;
++
++  always_ff @(posedge pll_clk) begin : debug_led
++    if (rst) jump_count <= 0;
++    else if (pc_src) jump_count <= jump_count + 1;
++  end
+
++  assign ld4 = jump_count[25];
++  assign ld5 = sw1;
+
+  data_path data_path (.*, .clk(pll_clk));
+  control_unit control_unit (.*);
+
+endmodule
+```
+
+This hardware simply just counts the number of times a jump occurs with the `jump_count` flip-flop. I assigned the `ld4` LED to `jump_count[25]`. The more significant the bit you assign, the slower my LED will flash. Why? Well, as `jump_count` increments, the least-significant bits will begin changing first. It'll take much longer for the higher bits to be affected (it takes longer for a higher number to be reached, that's all). Choosing a higher bit index will lead to a slower LED blink.
+
+Oh and I also assigned `ld5` to a switch on my board for fun. If I had just gone with the switch approach only, Vivado's Synthesis would have optimised my entire CPU core away because the output isn't dependent on it.
+
+You can find the specific instructions I used here: [program.mem](https://github.com/justanotherbyte/riscv/blob/main/src/control_unit.sv)

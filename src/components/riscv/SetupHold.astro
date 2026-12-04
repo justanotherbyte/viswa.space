@@ -1,0 +1,121 @@
+---
+// Setup and hold windows around two rising clock edges, with one data line that
+// respects both windows and two that change inside one of them.
+interface Props {
+	caption?: string;
+}
+const { caption } = Astro.props;
+
+const LABEL_W = 96;
+const END = 640;
+const EDGES = [210, 530];
+const SU = 60; // setup window width
+const HO = 60; // hold window width
+const TOP = 38;
+const BOTTOM = 272;
+
+const S = 3; // half the width of a sloped edge, like a real waveform
+
+// A single-bit line that goes high at `up` and back low at `down`.
+const bit = (hi: number, up: number, down: number, lo = hi + 22) =>
+	`M${LABEL_W} ${lo} H${up - S} L${up + S} ${hi} H${down - S} L${down + S} ${lo} H${END}`;
+
+// clk: low, rises at edge 1, falls halfway, rises at edge 2 and stays high.
+const [E1, E2] = EDGES;
+const clk = `M${LABEL_W} 72 H${E1 - S} L${E1 + S} 48 H${370 - S} L${370 + S} 72 H${E2 - S} L${E2 + S} 48 H${END}`;
+
+// A dimension line with an arrowhead at each end, pointing outward to a and b.
+const dim = (a: number, b: number, y: number) => ({
+	line: `M${a + 5} ${y} H${b - 5}`,
+	heads: [`${a},${y} ${a + 6},${y - 3.5} ${a + 6},${y + 3.5}`, `${b},${y} ${b - 6},${y - 3.5} ${b - 6},${y + 3.5}`],
+});
+
+type Row = { name: string[]; hi: number; up: number; down: number; bad: boolean };
+const rows: Row[] = [
+	{ name: ['ok'], hi: 108, up: 120, down: 440, bad: false },
+	{ name: ['setup', 'violation'], hi: 168, up: 180, down: 500, bad: true },
+	{ name: ['hold', 'violation'], hi: 228, up: 240, down: 560, bad: true },
+];
+---
+
+<figure class="setup-hold not-prose m-0">
+	<div class="sh-scroll">
+		<svg
+			viewBox={`0 0 ${END} 286`}
+			role="img"
+			aria-label="Setup and hold timing diagram with two rising clock edges. Each edge has a setup window before it and a hold window after it. The ok data line changes outside both windows. The setup violation line changes inside the setup window. The hold violation line changes inside the hold window."
+			class="sh-svg text-[13px]"
+		>
+			{
+				EDGES.map((e) => (
+					<g>
+						<rect x={e - SU} y={TOP} width={SU + HO} height={BOTTOM - TOP} class="fill-blue-500/10 dark:fill-blue-400/10" />
+						<g class="stroke-zinc-300 dark:stroke-zinc-600" stroke-dasharray="3 4">
+							<line x1={e - SU} y1={TOP} x2={e - SU} y2={BOTTOM} />
+							<line x1={e + HO} y1={TOP} x2={e + HO} y2={BOTTOM} />
+						</g>
+						<line x1={e} y1={TOP} x2={e} y2={BOTTOM} class="stroke-blue-500 dark:stroke-blue-400" stroke-dasharray="3 4" />
+						{[dim(e - SU, e, 28), dim(e, e + HO, 28)].map((d) => (
+							<g>
+								<path d={d.line} class="fill-none stroke-zinc-500 dark:stroke-zinc-400" />
+								{d.heads.map((h) => <polygon points={h} class="fill-zinc-500 dark:fill-zinc-400" />)}
+							</g>
+						))}
+						<g class="fill-zinc-700 dark:fill-zinc-200 text-[12px]" text-anchor="middle">
+							<text x={e - SU / 2} y="17">t<tspan dy="3" class="text-[10px]">setup</tspan></text>
+							<text x={e + HO / 2} y="17">t<tspan dy="3" class="text-[10px]">hold</tspan></text>
+						</g>
+					</g>
+				))
+			}
+
+			<g class="fill-zinc-500 dark:fill-zinc-400">
+				<text x="0" y="65">clk</text>
+				{
+					rows.map((r) => (
+						<text x="0" y={r.hi + (r.name.length > 1 ? 7 : 15)}>
+							{r.name.map((line, i) => (
+								<tspan x="0" dy={i === 0 ? 0 : 15}>
+									{line}
+								</tspan>
+							))}
+						</text>
+					))
+				}
+			</g>
+
+			<path d={clk} class="fill-none stroke-zinc-500 dark:stroke-zinc-400" stroke-width="1.5" stroke-linejoin="round" />
+
+			{
+				rows.map((r) => (
+					<path
+						d={bit(r.hi, r.up, r.down)}
+						class={r.bad ? 'fill-none stroke-red-500 dark:stroke-red-400' : 'fill-none stroke-blue-500 dark:stroke-blue-400'}
+						stroke-width="1.5"
+						stroke-linejoin="round"
+					/>
+				))
+			}
+		</svg>
+	</div>
+	{
+		caption && (
+			<figcaption class="mt-2 text-xs leading-relaxed text-pretty text-zinc-500 dark:text-zinc-400">
+				{caption}
+			</figcaption>
+		)
+	}
+</figure>
+
+<style>
+	/* Keeps text readable on phones by scrolling instead of shrinking. */
+	.sh-scroll {
+		overflow-x: auto;
+	}
+	.sh-svg {
+		display: block;
+		width: 100%;
+		min-width: 34rem;
+		font-family: inherit;
+	}
+</style>
