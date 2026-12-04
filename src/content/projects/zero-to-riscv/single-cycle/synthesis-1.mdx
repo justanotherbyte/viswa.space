@@ -4,6 +4,7 @@ order: 11
 ---
 
 import ZoomImage from '../../../../components/ZoomImage.astro';
+import ZoomVideo from '../../../../components/ZoomVideo.astro';
 import SetupHold from '../../../../components/riscv/SetupHold.astro';
 import vivadoIoPlanning from '../../../../assets/articles/zero-to-riscv/vivado-io-planning.png';
 import artyGpio from '../../../../assets/articles/zero-to-riscv/arty-a7-gpio.png';
@@ -140,7 +141,7 @@ At the moment I've gone with something super jank: wiring an LED to the register
 Of course, my bootloader hasn't been written yet, so I've just used an `initial` block to load the instructions in from a `program.mem` file using `$readmemh`.
 
 > [!NOTE]
-> Adding this initial block actually led to another setup time violation. I fixed it by adjusting my PLL clock frequency from 75MHz to 74MHz. The WNS was 0.122ns so a quick calculation gave me that just above 74MHz would've been fine, but I gave it some buffer.
+> Adding this initial block actually led to another setup time violation. I fixed it by adjusting my PLL clock frequency from 75MHz to 70MHz. The WNS was 0.122ns so a quick calculation gave me that just above 74MHz would've been fine, but I gave it some buffer.
 
 ## Verifying it works
 
@@ -201,3 +202,5 @@ This hardware simply just counts the number of times a jump occurs with the `jum
 Oh and I also assigned `ld5` to a switch on my board for fun. If I had just gone with the switch approach only, Vivado's Synthesis would have optimised my entire CPU core away because the output isn't dependent on it.
 
 You can find the specific instructions I used here: [program.mem](https://github.com/justanotherbyte/riscv/blob/main/src/control_unit.sv)
+
+<ZoomVideo src="/videos/zero-to-riscv/arty-a7-running.mp4" poster="/videos/zero-to-riscv/arty-a7-running.jpg" label="The RV32I core running on the Arty A7 at 75MHz" caption="The core running on my Arty A7 at 70MHz" />

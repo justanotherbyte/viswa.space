@@ -1,0 +1,123 @@
+---
+// An article video shown as a full-width, muted, looping crop. Clicking it opens
+// the whole clip at its native shape in a full-screen player with controls.
+import Icon from "./Icon.astro";
+import { CAPTION_CLASS } from "../lib/rehype-figures";
+
+interface Props {
+	src: string; // path under public/
+	poster: string;
+	label: string; // what the video shows, for screen readers
+	caption?: string;
+	// CSS object-position for the inline crop, e.g. "50% 50%"
+	focus?: string;
+}
+
+const { src, poster, label, caption, focus = "50% 50%" } = Astro.props;
+---
+
+<figure>
+<button type="button" class="zoom-video-trigger group relative block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-500" aria-label={`Play video: ${label}`}>
+	<video
+		src={src}
+		poster={poster}
+		muted
+		loop
+		playsinline
+		preload="metadata"
+		aria-hidden="true"
+		class="inline-clip block w-full aspect-[4/3] object-cover rounded-sm bg-zinc-900"
+		style={{ objectPosition: focus }}
+	></video>
+	<span class="zoom-hint absolute right-2 bottom-2 p-1 text-zinc-300 bg-zinc-900/75 duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+		<Icon name="expand" class="w-3.5 h-3.5" />
+	</span>
+</button>
+
+<dialog aria-label={label} class="zoom-viewer m-0 h-dvh max-h-none w-screen max-w-none bg-zinc-950 p-0 text-zinc-300 backdrop:bg-transparent">
+	<div class="flex h-full flex-col">
+		<div class="flex justify-end px-4 py-3">
+			<button type="button" data-close aria-label="Close video" class="p-2 -m-2 rounded-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-500 hover:text-white duration-200">
+				<Icon name="close" class="w-5 h-5" />
+			</button>
+		</div>
+		<div class="flex min-h-0 flex-1 items-center justify-center px-4 pb-4">
+			<video src={src} poster={poster} controls playsinline preload="none" class="full-clip max-h-full max-w-full rounded-sm"></video>
+		</div>
+	</div>
+</dialog>
+{caption && <figcaption class={CAPTION_CLASS}>{caption}</figcaption>}
+</figure>
+
+<script>
+	const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+	document.querySelectorAll<HTMLButtonElement>(".zoom-video-trigger").forEach((trigger) => {
+		const clip = trigger.querySelector<HTMLVideoElement>(".inline-clip")!;
+		const viewer = trigger.nextElementSibling as HTMLDialogElement;
+		const full = viewer.querySelector<HTMLVideoElement>(".full-clip")!;
+
+		// Loop the inline crop only while it is on screen, and never under reduced motion.
+		new IntersectionObserver(([entry]) => {
+			if (entry.isIntersecting && !still.matches) clip.play().catch(() => {});
+			else clip.pause();
+		}).observe(clip);
+
+		trigger.addEventListener("click", () => {
+			clip.pause();
+			viewer.showModal();
+			full.currentTime = 0;
+			full.play().catch(() => {});
+		});
+		viewer.addEventListener("close", () => {
+			full.pause();
+			if (!still.matches) clip.play().catch(() => {});
+		});
+		viewer.querySelector("[data-close]")!.addEventListener("click", () => viewer.close());
+		// clicking anywhere but the video closes the viewer
+		viewer.addEventListener("click", (e) => {
+			if (!(e.target as Element).closest("video")) viewer.close();
+		});
+	});
+</script>
+
+<style>
+	.zoom-hint {
+		opacity: 0;
+	}
+
+	/* touch screens have no hover, so the hint is always shown */
+	@media (hover: none) {
+		.zoom-hint {
+			opacity: 1;
+		}
+	}
+
+	.zoom-viewer {
+		opacity: 0;
+		transition:
+			opacity 250ms var(--ease-out),
+			display 250ms allow-discrete,
+			overlay 250ms allow-discrete;
+	}
+
+	.zoom-viewer[open] {
+		opacity: 1;
+	}
+
+	@starting-style {
+		.zoom-viewer[open] {
+			opacity: 0;
+		}
+	}
+
+	:global(html:has(dialog[open])) {
+		overflow: hidden;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.zoom-viewer {
+			transition-duration: 150ms;
+		}
+	}
+</style>
