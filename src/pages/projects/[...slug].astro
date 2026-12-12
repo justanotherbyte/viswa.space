@@ -13,6 +13,7 @@ import { lastCommitDate } from "../../lib/last-commit";
 import { SITE_TITLE } from "../../consts";
 import SeriesIndex from "../../components/series/SeriesIndex.astro";
 import SeriesNav from "../../components/series/SeriesNav.astro";
+import SeriesHighlights from "../../components/series/SeriesHighlights.astro";
 import { seriesTree, flatten, seriesMeta, isGroup } from "../../lib/series";
 
 export async function getStaticPaths() {
@@ -43,6 +44,7 @@ const next = isSeries ? order[index + 1] : undefined;
 const crumbs = all.filter((n) => n !== node && project.id.startsWith(`${n.entry.id}/`));
 // Chapter pages carry the series nav in the sidebar; the landing page lists it in the body.
 const sidebar = isSeries && !isRoot;
+const highlights = isRoot ? order.filter((n) => n.entry.data.featured) : [];
 const { title, description, date, image, imagePosition, imageFit, imageBg, inProgress } =
 	project.data;
 const { Content, headings } = await render(project);
@@ -180,6 +182,7 @@ const heroClass = `w-full max-h-96 ${fitClass} ${positionClass} rounded-sm mb-4`
 				)
 			}
 		</div>
+		{highlights.length > 0 && <SeriesHighlights nodes={highlights} />}
 		{
 			node.children.length > 0 && (
 				<ol class="mt-4">

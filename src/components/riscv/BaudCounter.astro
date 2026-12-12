@@ -1,0 +1,172 @@
+---
+import { CAPTION_CLASS } from '../../lib/rehype-figures';
+
+// How a baud rate becomes a clock count: one bit lasts clk/baud cycles, so a counter
+// that wraps at that value marks every bit edge, and its halfway point is mid-bit.
+interface Props {
+	clk?: number; // Hz
+	baud?: number;
+	caption?: string;
+}
+const { clk = 70_000_000, baud = 115_200, caption } = Astro.props;
+
+const exact = clk / baud;
+const cpb = Math.round(exact);
+const half = Math.floor(cpb / 2);
+const last = cpb - 1;
+const actual = clk / cpb;
+const errPct = ((actual - baud) / baud) * 100;
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+const LABEL_W = 84;
+const C = 40; // one clock cycle
+const G = 40; // break between shown runs
+const groups = [
+	[0, 1, 2, 3],
+	[half - 1, half, half + 1],
+	[last - 2, last - 1, last],
+	[0], // first cycle of the next bit
+];
+
+// Lay the shown cycles out left to right, with a break between runs.
+const cells: { n: number; x: number; next: boolean }[] = [];
+let x = LABEL_W;
+groups.forEach((g, gi) => {
+	if (gi === 1 || gi === 2) x += G;
+	g.forEach((n) => {
+		cells.push({ n, x, next: gi === 3 });
+		x += C;
+	});
+});
+const width = x + 24;
+const breaks = [cells[3].x + C + G / 2, cells[6].x + C + G / 2];
+const bitStart = cells[0].x;
+const bitEnd = cells[cells.length - 1].x;
+
+const DIM_Y = 26;
+const CLK_HI = 52;
+const CLK_LO = 72;
+const CNT_Y = 92;
+const CNT_H = 30;
+const NOTE_Y = CNT_Y + CNT_H + 20;
+const height = NOTE_Y + 20;
+const S = 2;
+
+// Square wave per run: rises at each cycle's left edge, falls halfway.
+const runs = [cells.slice(0, 4), cells.slice(4, 7), cells.slice(7)];
+const clkPath = runs
+	.map((run) => {
+		let d = `M${run[0].x - 6} ${CLK_LO}`;
+		run.forEach((c) => {
+			d += ` H${c.x - S} L${c.x + S} ${CLK_HI} H${c.x + C / 2 - S} L${c.x + C / 2 + S} ${CLK_LO}`;
+		});
+		return d + ` H${run[run.length - 1].x + C + 6}`;
+	})
+	.join(' ');
+
+const dimHeads = (a: number, b: number, yy: number) => [
+	`${a},${yy} ${a + 6},${yy - 3.5} ${a + 6},${yy + 3.5}`,
+	`${b},${yy} ${b - 6},${yy - 3.5} ${b - 6},${yy + 3.5}`,
+];
+
+const tone = (n: number, next: boolean) =>
+	next
+		? { cell: 'fill-none stroke-zinc-300 dark:stroke-zinc-700', text: 'fill-zinc-500 dark:fill-zinc-400' }
+		: n === half
+			? { cell: 'fill-blue-500/15 stroke-blue-500 dark:fill-blue-400/15 dark:stroke-blue-400', text: 'fill-blue-700 dark:fill-blue-300' }
+			: n === last
+				? { cell: 'fill-emerald-500/15 stroke-emerald-500 dark:fill-emerald-400/15 dark:stroke-emerald-400', text: 'fill-emerald-700 dark:fill-emerald-300' }
+				: { cell: 'fill-zinc-500/10 stroke-zinc-400 dark:stroke-zinc-500', text: 'fill-zinc-700 dark:fill-zinc-200' };
+const halfCell = cells.find((c) => c.n === half)!;
+const lastCell = cells.find((c) => c.n === last)!;
+---
+
+<figure class="baud-counter not-prose my-6">
+	<div class="bc-scroll">
+		<svg viewBox={`0 0 ${width} ${height}`} role="img" aria-labelledby="baud-title baud-desc" class="bc-svg text-[12px]">
+			<title id="baud-title">Counting clock cycles per UART bit</title>
+			<desc id="baud-desc">
+				At {fmt(clk / 1e6)} MHz and {fmt(baud)} baud, one bit lasts {fmt(clk)} / {fmt(baud)} = {exact.toFixed(2)} clock cycles,
+				rounded to {cpb}. A counter runs from 0 to {last} and wraps, marking each bit edge. At {half}, halfway, the receiver samples the bit.
+			</desc>
+
+			<!-- One bit period -->
+			<g class="stroke-zinc-300 dark:stroke-zinc-700" stroke-dasharray="3 4">
+				<line x1={bitStart} y1={DIM_Y + 8} x2={bitStart} y2={CNT_Y + CNT_H} />
+				<line x1={bitEnd} y1={DIM_Y + 8} x2={bitEnd} y2={CNT_Y + CNT_H} />
+			</g>
+			<path d={`M${bitStart + 5} ${DIM_Y} H${bitEnd - 5}`} class="fill-none stroke-zinc-500 dark:stroke-zinc-400" />
+			{dimHeads(bitStart, bitEnd, DIM_Y).map((h) => <polygon points={h} class="fill-zinc-500 dark:fill-zinc-400" />)}
+			<text x={(bitStart + bitEnd) / 2} y={DIM_Y - 8} text-anchor="middle" class="fill-zinc-700 dark:fill-zinc-200">
+				1 bit = 1 / {fmt(baud)} s ≈ {(1e6 / baud).toFixed(2)} µs = {cpb} clocks
+			</text>
+
+			<!-- Row labels -->
+			<g class="fill-zinc-500 dark:fill-zinc-400">
+				<text x="0" y={(CLK_HI + CLK_LO) / 2 + 4}>clk</text>
+				<text x="0" y={(CLK_HI + CLK_LO) / 2 + 16} class="text-[10px]">{fmt(clk / 1e6)} MHz</text>
+				<text x="0" y={CNT_Y + CNT_H / 2 + 4}>count</text>
+			</g>
+
+			<path d={clkPath} class="fill-none stroke-zinc-800 dark:stroke-zinc-100" stroke-width="1.5" stroke-linejoin="round" />
+
+			<!-- Counter values, one per clock -->
+			{cells.map((c) => {
+				const t = tone(c.n, c.next);
+				return (
+					<g>
+						<rect x={c.x + 1.5} y={CNT_Y + 0.5} width={C - 3} height={CNT_H - 1} class={t.cell} />
+						<text x={c.x + C / 2} y={CNT_Y + CNT_H / 2 + 4} text-anchor="middle" class:list={['tabular-nums', t.text]}>
+							{c.n}
+						</text>
+					</g>
+				);
+			})}
+
+			<!-- Skipped cycles -->
+			<g class="fill-zinc-500 dark:fill-zinc-400" text-anchor="middle">
+				{breaks.map((bx) => (
+					<>
+						<text x={bx} y={(CLK_HI + CLK_LO) / 2 + 4}>⋯</text>
+						<text x={bx} y={CNT_Y + CNT_H / 2 + 4}>⋯</text>
+					</>
+				))}
+			</g>
+
+			<!-- What happens at the two marked counts -->
+			<g class="text-[11px]" text-anchor="middle">
+				<text x={halfCell.x + C / 2} y={NOTE_Y} class="fill-blue-700 dark:fill-blue-300">rx samples (mid-bit)</text>
+				<text x={lastCell.x + C / 2} y={NOTE_Y} class="fill-emerald-700 dark:fill-emerald-300">wrap, next bit</text>
+			</g>
+		</svg>
+	</div>
+
+	<div class="mt-3 grid gap-1 text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
+		<p>clocks per bit = {fmt(clk)} / {fmt(baud)} = {exact.toFixed(2)} → <span class="text-zinc-900 dark:text-white">{cpb}</span></p>
+		<p class="text-zinc-500 dark:text-zinc-400">
+			actual baud = {fmt(clk)} / {cpb} = {fmt(Math.round(actual))} ({errPct >= 0 ? '+' : ''}{errPct.toFixed(3)}% error)
+		</p>
+	</div>
+	{caption && <figcaption class={CAPTION_CLASS}>{caption}</figcaption>}
+</figure>
+
+<style>
+	/* Keeps text readable on phones by scrolling instead of shrinking. */
+	.bc-scroll {
+		overflow-x: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-zinc-400) transparent;
+	}
+	@media (prefers-color-scheme: dark) {
+		.bc-scroll {
+			scrollbar-color: var(--color-zinc-600) transparent;
+		}
+	}
+	.bc-svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		min-width: 36rem;
+		font-family: inherit;
+	}
+</style>

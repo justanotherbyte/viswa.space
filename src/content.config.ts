@@ -45,6 +45,8 @@ const projects = defineCollection({
 			// In-progress projects stay reachable by direct link (with a WIP notice)
 			// but are excluded from listings.
 			inProgress: z.boolean().default(false),
+			// Chapters listed in the "Start here" panel on their series landing page.
+			featured: z.boolean().default(false),
 		}),
 });
 

@@ -1,0 +1,171 @@
+---
+import { CAPTION_CLASS } from '../../lib/rehype-figures';
+
+// 16x oversampling on the rx line: a tick runs at 16x the baud rate, the receiver
+// sees the start edge at tick 0, confirms it at tick 8, then samples every 16 ticks.
+// A table below compares oversampling rates for the same clock and baud.
+interface Props {
+	clk?: number; // Hz
+	baud?: number;
+	n?: number; // oversampling rate drawn in the diagram
+	rates?: number[]; // rows in the table
+	caption?: string;
+}
+const { clk = 70_000_000, baud = 115_200, n = 16, rates = [4, 8, 16], caption } = Astro.props;
+
+const fmt = (v: number) => v.toLocaleString('en-US');
+const row = (N: number) => {
+	const cpt = Math.round(clk / (baud * N));
+	const actual = clk / (cpt * N);
+	return { N, cpt, actual, err: ((actual - baud) / baud) * 100 };
+};
+const cpb = Math.round(clk / baud);
+// Last row: no tick, count clocks directly (the BaudCounter approach), which is N = clocks per bit.
+const table = [...rates.map(row), { ...row(cpb), direct: true }];
+const cpt = row(n).cpt;
+const mid = n / 2;
+
+const LABEL_W = 56;
+const IDLE_W = 40;
+const T = 24; // one tick
+const D0_TICKS = mid + 1; // show D0 up to its sample tick
+const x0 = LABEL_W + IDLE_W; // start edge
+const xBit = x0 + n * T; // start bit -> D0
+const xEnd = xBit + D0_TICKS * T;
+const width = xEnd + 64;
+
+const DIM_Y = 22;
+const HI = 58;
+const LO = 86;
+const TICK_Y = 106;
+const TICK_H = 26;
+const NOTE_Y = TICK_Y + TICK_H + 18;
+const height = NOTE_Y + 20;
+const S = 3;
+
+const ticks = [
+	...Array.from({ length: n }, (_, i) => ({ i, x: x0 + i * T, d0: false })),
+	...Array.from({ length: D0_TICKS }, (_, i) => ({ i, x: xBit + i * T, d0: true })),
+];
+const tone = (t: (typeof ticks)[number]) =>
+	t.i === mid
+		? { cell: 'fill-blue-500/15 stroke-blue-500 dark:fill-blue-400/15 dark:stroke-blue-400', text: 'fill-blue-700 dark:fill-blue-300' }
+		: t.i === 0 && !t.d0
+			? { cell: 'fill-rose-500/15 stroke-rose-500 dark:fill-rose-400/15 dark:stroke-rose-400', text: 'fill-rose-700 dark:fill-rose-300' }
+			: t.d0
+				? { cell: 'fill-none stroke-zinc-300 dark:stroke-zinc-700', text: 'fill-zinc-500 dark:fill-zinc-400' }
+				: { cell: 'fill-zinc-500/10 stroke-zinc-400 dark:stroke-zinc-500', text: 'fill-zinc-700 dark:fill-zinc-200' };
+const samples = [x0 + mid * T + T / 2, xBit + mid * T + T / 2];
+
+const rx = `M${LABEL_W} ${HI} H${x0 - S} L${x0 + S} ${LO} H${xBit - S} L${xBit + S} ${HI} H${width - 16}`;
+const heads = (a: number, b: number, y: number) => [
+	`${a},${y} ${a + 6},${y - 3.5} ${a + 6},${y + 3.5}`,
+	`${b},${y} ${b - 6},${y - 3.5} ${b - 6},${y + 3.5}`,
+];
+---
+
+<figure class="oversample not-prose my-6">
+	<div class="os-scroll">
+		<svg viewBox={`0 0 ${width} ${height}`} role="img" aria-labelledby="os-title os-desc" class="os-svg text-[12px]">
+			<title id="os-title">{n}x oversampling on the UART receive line</title>
+			<desc id="os-desc">
+				A tick runs at {n} times the baud rate, every {cpt} clocks. The receiver sees the falling start edge at tick 0, checks the line
+				is still low at tick {mid} in the middle of the start bit, then samples every {n} ticks, which lands in the middle of each data bit.
+			</desc>
+
+			<!-- Bit boundaries -->
+			<g class="stroke-zinc-300 dark:stroke-zinc-700" stroke-dasharray="3 4">
+				<line x1={x0} y1={DIM_Y + 8} x2={x0} y2={TICK_Y + TICK_H} />
+				<line x1={xBit} y1={DIM_Y + 8} x2={xBit} y2={TICK_Y + TICK_H} />
+			</g>
+			<path d={`M${x0 + 5} ${DIM_Y} H${xBit - 5}`} class="fill-none stroke-zinc-500 dark:stroke-zinc-400" />
+			{heads(x0, xBit, DIM_Y).map((h) => <polygon points={h} class="fill-zinc-500 dark:fill-zinc-400" />)}
+			<text x={(x0 + xBit) / 2} y={DIM_Y - 8} text-anchor="middle" class="fill-zinc-700 dark:fill-zinc-200">
+				1 bit = {n} ticks, 1 tick = {cpt} clocks
+			</text>
+
+			<!-- Sample points -->
+			<g class="stroke-blue-500 dark:stroke-blue-400" stroke-dasharray="2 3">
+				{samples.map((sx) => <line x1={sx} y1={HI - 10} x2={sx} y2={TICK_Y} />)}
+			</g>
+
+			<!-- rx line -->
+			<g class="fill-zinc-500 dark:fill-zinc-400">
+				<text x="0" y={(HI + LO) / 2 + 4}>rx</text>
+				<text x="0" y={TICK_Y + TICK_H / 2 + 4}>tick</text>
+				<text x={x0 + (mid / 2) * T} y={LO - 8} text-anchor="middle" class="text-[11px]">start</text>
+				<text x={(xBit + xEnd) / 2} y={HI - 8} text-anchor="middle" class="text-[11px]">D0</text>
+			</g>
+			<path d={rx} class="fill-none stroke-zinc-800 dark:stroke-zinc-100" stroke-width="1.75" stroke-linejoin="round" />
+			{samples.map((sx, i) => <circle cx={sx} cy={i ? HI : LO} r="3" class="fill-blue-500 dark:fill-blue-400" />)}
+
+			<!-- Ticks -->
+			{ticks.map((t) => {
+				const c = tone(t);
+				return (
+					<g>
+						<rect x={t.x + 1} y={TICK_Y + 0.5} width={T - 2} height={TICK_H - 1} class={c.cell} />
+						<text x={t.x + T / 2} y={TICK_Y + TICK_H / 2 + 4} text-anchor="middle" class:list={['tabular-nums text-[11px]', c.text]}>
+							{t.i}
+						</text>
+					</g>
+				);
+			})}
+			<text x={xEnd + 10} y={TICK_Y + TICK_H / 2 + 4} class="fill-zinc-500 dark:fill-zinc-400">⋯</text>
+
+			<!-- Notes -->
+			<g class="text-[11px]" text-anchor="middle">
+				<text x={x0 + T / 2} y={NOTE_Y} class="fill-rose-700 dark:fill-rose-300">edge seen</text>
+				<text x={samples[0]} y={NOTE_Y} class="fill-blue-700 dark:fill-blue-300">still low?</text>
+				<text x={samples[1]} y={NOTE_Y} class="fill-blue-700 dark:fill-blue-300">sample D0</text>
+			</g>
+		</svg>
+	</div>
+
+	<div class="mt-4 overflow-x-auto">
+		<table class="w-full min-w-[32rem] text-left text-xs tabular-nums">
+			<thead class="text-zinc-500 dark:text-zinc-400">
+				<tr class="border-b border-zinc-300 dark:border-zinc-700">
+					<th class="py-1.5 pr-4 font-normal">oversampling</th>
+					<th class="py-1.5 pr-4 font-normal">clocks / tick</th>
+					<th class="py-1.5 pr-4 font-normal">actual baud</th>
+					<th class="py-1.5 pr-4 font-normal">error</th>
+					<th class="py-1.5 font-normal">edge uncertainty</th>
+				</tr>
+			</thead>
+			<tbody class="text-zinc-700 dark:text-zinc-300">
+				{table.map((r) => (
+					<tr class:list={['border-b border-zinc-200 dark:border-zinc-800', r.N === n && 'text-zinc-900 dark:text-white']}>
+						<td class="py-1.5 pr-4">{'direct' in r ? `${r.N}x (count clocks)` : `${r.N}x`}</td>
+						<td class="py-1.5 pr-4">{fmt(r.cpt)}</td>
+						<td class="py-1.5 pr-4">{fmt(Math.round(r.actual))}</td>
+						<td class="py-1.5 pr-4">{r.err >= 0 ? '+' : ''}{r.err.toFixed(3)}%</td>
+						<td class="py-1.5">{'direct' in r ? '1 clock' : `1/${r.N} bit`}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+	{caption && <figcaption class={CAPTION_CLASS}>{caption}</figcaption>}
+</figure>
+
+<style>
+	/* Keeps text readable on phones by scrolling instead of shrinking. */
+	.os-scroll {
+		overflow-x: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-zinc-400) transparent;
+	}
+	@media (prefers-color-scheme: dark) {
+		.os-scroll {
+			scrollbar-color: var(--color-zinc-600) transparent;
+		}
+	}
+	.os-svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		min-width: 40rem;
+		font-family: inherit;
+	}
+</style>

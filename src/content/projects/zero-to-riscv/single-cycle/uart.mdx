@@ -1,0 +1,227 @@
+---
+title: "UART"
+order: 12
+featured: true
+---
+
+import UartFrame from '../../../../components/riscv/UartFrame.astro';
+import BaudCounter from '../../../../components/riscv/BaudCounter.astro';
+import ZoomImage from '../../../../components/ZoomImage.astro';
+import nCyclesWaveform from '../../../../assets/articles/zero-to-riscv/n-cycles-waveform.png';
+
+Implementing UART was a fun challenge that took longer than anticipated. Much of this extra time came from me trying to mush as much functionality as I could into one `module`. Once I slowed down and decomposed the problem I landed at a working solution incredibly quickly.
+
+# A brief overview of UART
+
+Before we start writing any RTL, it's important to understand how UART works. We'll be implementing full-duplex UART (this just means that we can send and receive simultaneously).
+
+<UartFrame caption="One 8N1 frame sending 'A'. The line idles high, and a falling edge into the start bit tells the receiver a byte is coming. Eight data bits follow, LSB first, then a high stop bit returns the line to idle. Dots mark where the receiver samples, in the middle of each bit." />
+
+Each UART packet consists of the following fields: start bit, data bits, parity bits and end bits. We'll be implementing 8N1 UART - 1 start bit, 8 data bits, No parity bits, 1 end bit. Note that the data bits are sent LSB first.
+
+UART, unlike other serial protocols, doesn't use a clock to synchronise two nodes on the network. Instead, the two nodes agree to transmit/receive at a specific baud rate. Common baud-rates are 9600 & 115200.
+
+<BaudCounter caption="Our core runs at 70 MHz, so at 115200 baud one bit lasts 608 clock cycles. A counter from 0 to 607 marks each bit edge." />
+
+UART baud rates are calculated using your clock frequency and an oversampling rate and a prescaler. I won't get too into the details into the calculation of a baud rate here, but the important thing to know is that our clock frequency is 70MHz and we'll be using an oversampling rate of 16. I'll be targeting a baud rate of 115,200 here but I'll be generalizing it to any baud rate later using parameters.
+
+Oversampling is effectively just repeating the bit in the UART packet some `n` clock cycles, giving the receiver ample time to capture your packet.
+
+$$
+\frac{70,000,000}{115,200} \approx 608  = 16 \times 38
+$$
+
+Here, $38$ is the prescaler, but we won't worry about this value too much. We care about $608$ here. This calculation tells us that with an oversampling rate of 16 with clock frequency of 70MHz and a target baud rate of 115,200, we'll need to transmit the same bit for 608 clock cycles.
+
+# Breaking the problem down
+
+I had initially bit off more than I could chew and had tried to put a state machine, FIFO and UART logic all in the same block. This ended up being a terrible idea. It was riddled with subtle bugs that had dependencies in between the FIFO and state machine or the FIFO and UART logic and were pretty terrible to track down.
+
+I slowed down and split the problem up:
+
+1. Looking at the UART spec, it's clear we have a state machine on our hands.
+2. We *could* add a FIFO to help us buffer data on both the TX and RX sides - let's us handle short bursts of data and timing jitter a lot better.
+3. Some form of an interface to interact with the UART blocks.
+4. A clock cycle counter
+
+> [!NOTE]
+> Please note that this UART implementation is purposely simple and doesn't handle errors etc. It assumes a perfect sender and receiver *for now*.
+
+I decided to have separate `uart_tx` and `uart_rx` blocks and move the FIFO and clock cycle counter out into separate blocks.
+
+# Counting clock cycles
+
+Remember that for UART, to transmit we must oversample each bit (and our receiver needs to be able to handle this too). We can achieve this with a very simple counter:
+
+```verilog
+module n_cycles #(
+  parameter N = 8
+)(
+  input logic clk,
+  input logic rst_n,
+  input logic enable,
+  output logic out
+);
+
+  logic [$clog2(N)-1:0] counter;
+  assign out = (counter == N - 1);
+  
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      counter <= 0;
+    end else begin
+      counter <= (out | !enable) ? 0 : counter + 1;
+    end
+  end
+endmodule
+```
+
+Note our reset is active low (I've chosen to change all my resets to active low). We want `n_cycles.out` to assert HIGH whenever we run through `N` clock cycles.
+
+Previously, this was stuffed into my UART's transmitter, but breaking this out made it far easier to read and test, and once I got to writing my receiver, I could reuse it.
+
+I also chose to check the waveforms as I built up the UART implementation rather than right at the end. That way I could verify I was actually on the right track!
+
+<ZoomImage src={nCyclesWaveform} alt="caption=n_cycles with N = 608. The counter runs 0 to 607, out goes high on 607, and the counter wraps to 0 on the next edge. Viewed using gtkwave." />
+
+Awesome! We can see here that every 608 clock cycles (0-607), we assert `enable` HIGH for exactly one clock cycle! This will now become our signal to move to the next stage of the state machine.
+
+# Transmitting UART packets
+
+An 8N1 UART packet has a START bit, it's DATA bits and the final END bit. These will become the states of our TX state machine. We'll also introduce an additional HOLD state. This just holds `TX` HIGH. We could also just hold the `END` state, but as we'll see soon, it'll help to be explicit to identify when data transmission has actually completed.
+
+```verilog
+typedef enum logic [1:0] {
+  START = 2'b00,
+  DATA = 2'b01,
+  END = 2'b10,
+  HOLD = 2'b11
+} uart_tx_state;
+
+module uart_tx (
+  input logic clk,
+  input logic rst_n,
+  input logic tx_valid,
+  input logic [7:0] tx_data,
+  output logic tx_ready,
+  output logic tx
+);
+
+  uart_tx_state tx_state;
+  logic [7:0] data_bits;
+  logic [2:0] db_ptr;
+
+  logic o_tick;
+  
+  assign tx_ready = (tx_state == HOLD);
+
+  n_cycles #( .N(608) ) oversampler ( .*, .enable(!tx_ready), .out(o_tick) );
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      data_bits <= 8'b0;
+    end else if (tx_valid && tx_ready) begin
+      data_bits <= tx_data;
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      db_ptr <= 0;
+      tx_state <= HOLD;
+    end else begin
+      if (o_tick | (tx_valid && tx_ready)) begin
+        if (tx_state == DATA) begin
+          tx_state <= (db_ptr == 3'b111) ? tx_state.next() : DATA;
+          db_ptr <= db_ptr + 1;
+        end else begin
+          tx_state <= tx_state.next();
+          db_ptr <= 0;
+        end
+      end
+    end
+  end
+
+  always_comb begin : handle_tx
+    case (tx_state)
+      START: tx = 0;
+      HOLD, END: tx = 1;
+      DATA: tx = data_bits[db_ptr];
+    endcase
+  end
+endmodule
+```
+There's a lot to unravel here. First, let's look at the input and output ports:
+
+- `tx_data` - 8-bit data port. The data/byte we want to transmit.
+- `tx_valid` - The transmitter's source. Whatever wants to transmit via UART will assert `tx_valid` HIGH telling us that whatever is currently being drive on the `tx_data` bus.
+- `tx_ready` - An output indicating whether the transmitter is available to receive another byte or whether it's still transmitting.
+
+> [!NOTE]
+> I chose this setup since it's similar to an AXI-Stream interface and I thought it'd apply well here. Note that this isn't exactly an AXI-Stream though.
+
+Now, let's look at the individual states in the `always_comb` block and how they affect the `tx` pin.
+
+The start bit in UART is always LOW or 0. The hold and end bits both pull the `tx` pin HIGH. The data bits however, are not constants and need to come from somewhere. I've created an 8-bit `data_bits` register that we can index using the value stored in the 3-bit `db_ptr` register.
+
+Now let's look at the first `always_ff` block. This one pretty simple again, if we're in reset, we *clear* `data_bits`. Otherwise, we want to ensure that `tx_valid && tx_ready` is true, i.e, `tx_data` is valid data and we're ready to transmit/accept another byte.
+
+Now for the interesting bit. The logic controlling the flow of the state machine. We enter the state machine if `o_tick` (the `n_cycles` hardware's `out` signal - we've repeated 608 cycles) or `tx_ready && tx_valid` (we're ready to transmit and there's valid data to transmit). Note that we only `enable` the `n_cycles` if we're `!tx_ready`, i.e, any state from `START` -> `END`.
+
+Once we enter the state machine, the only state that has a self-transition condition is the `DATA` state (excluding `HOLD`). We self-transition till we exhaust all our bits in our `data_bits` register. We can track this thanks the `db_ptr` register. Every other state transitions after 608 clock cycles to it's next state.
+
+# Receiving UART frames
+
+This is quite similar to our transmitter, just almost in reverse. Now, we use the `rx` pin as our data input.
+
+```verilog
+module uart_rx (
+  input logic clk,
+  input logic rst_n,
+  input logic rx,
+  output logic [7:0] t_data,
+  output logic t_valid
+);
+
+  logic o_tick;
+  n_cycles #( .N(608) ) oversampler ( .*, .enable(rcv), .out(o_tick) );
+
+  logic rcv;
+  logic [2:0] db_ptr;
+  logic [7:0] buffer;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      buffer <= 8'b0;
+      t_data <= 8'b0;
+      rcv <= 0;
+      t_valid <= 0;
+    end else begin
+      t_valid <= 0;
+      if (o_tick | (!rcv && rx == 0)) begin
+        if (!rcv && rx == 0) begin
+          rcv <= 1;
+        end
+        if (rcv) begin
+          buffer[db_ptr] <= rx;
+          db_ptr <= db_ptr + 1;
+
+          if (db_ptr == 3'b111) begin
+            t_data <= {rx, buffer[6:0]};
+            rcv <= 0;
+            t_valid <= 1;
+          end
+        end
+      end
+    end
+  end
+
+endmodule
+```
+Here, `t_data` is the byte we captured over UART and `t_valid` is asserted HIGH when we have a valid byte to provide.
+
+We enter our state machine if `o_tick` or if we're not handling any data being received (`rcv == 0`) and `rx == 0`. RX being LOW indicates a start bit! The following logic is pretty similar and essentially the reverse of a transmission.
+
+> [!NOTE]
+> This isn't a fully complete/production implementation of UART, nor is it a perfect one. There are a few choices I've deliberately made like not sampling in the middle just for the same of getting to a working UART implementation quickly (though I can't imagine this change would be terribly hard).
+

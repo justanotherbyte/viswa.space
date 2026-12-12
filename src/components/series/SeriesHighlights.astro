@@ -1,0 +1,45 @@
+---
+import { type SeriesNode } from '../../lib/series';
+import { excerpt } from '../../lib/excerpt';
+import { readingTime } from '../../lib/reading-time';
+
+interface Props {
+	// Featured chapters, in reading order.
+	nodes: SeriesNode[];
+}
+
+const { nodes } = Astro.props;
+const total = readingTime(nodes.map((n) => n.entry.body ?? '').join(' '));
+---
+
+<section aria-labelledby="start-here" class="mt-10 border border-zinc-300 dark:border-zinc-700">
+	<header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3">
+		<h2 id="start-here" class="font-medium dark:text-white">
+			Short on time? Start here
+			<span class="block mt-1 sm:inline sm:mt-0 sm:ml-2 text-sm font-normal text-zinc-500 dark:text-zinc-400">My picks, with the most hardware design.</span>
+		</h2>
+		<p class="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{nodes.length} chapters · {total}</p>
+	</header>
+	<ol class="grid md:grid-cols-3 border-t border-zinc-300 dark:border-zinc-700">
+		{
+			nodes.map((n) => (
+				<li class="border-zinc-300 dark:border-zinc-700 [&:not(:first-child)]:border-t md:[&:not(:first-child)]:border-t-0 md:[&:not(:first-child)]:border-l">
+					{/* The title link's ::after covers the cell, so the whole cell is clickable. */}
+					<div class="group relative flex h-full flex-col p-4 lg:hover:bg-zinc-100 dark:lg:hover:bg-zinc-800 active:opacity-75 duration-100">
+						<h3 class="text-sm font-medium dark:text-white">
+							<span class="mr-2 font-normal tabular-nums text-zinc-500 dark:text-zinc-400">{n.number}</span>
+							<a
+								href={`/projects/${n.entry.id}`}
+								class="group-hover:text-blue-600 dark:group-hover:text-blue-400 duration-200 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-blue-500"
+							>
+								{n.entry.data.title}
+							</a>
+						</h3>
+						<p class="mt-1 line-clamp-2 text-xs leading-5 text-zinc-600 dark:text-zinc-400">{excerpt(n.entry.body ?? '')}…</p>
+						<p class="mt-auto pt-2 text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{readingTime(n.entry.body ?? '')}</p>
+					</div>
+				</li>
+			))
+		}
+	</ol>
+</section>
