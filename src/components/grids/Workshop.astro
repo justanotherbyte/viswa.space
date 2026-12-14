@@ -1,0 +1,46 @@
+---
+import Icon from '../Icon.astro';
+import Section from '../Section.astro';
+
+const tools = [
+	{
+		name: 'Koel',
+		href: 'https://koel.viswa.space',
+		description: 'Design circuits in Rust, simulate them or generate Verilog.',
+		banner: '/tools/koel.png',
+	},
+	{
+		name: 'Crosswind',
+		href: 'https://crosswind.viswa.space',
+		description: 'Python SDKs for building and running apps on Cloudflare Workers.',
+		banner: '/tools/crosswind.png',
+	},
+];
+---
+
+<Section id="workshop" name="Workshop">
+	<div class="grid gap-2 md:grid-cols-2">
+		{tools.map(({ name, href, description, banner }) => (
+			<a
+				href={href}
+				class="group border border-zinc-300 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white focus-visible:outline-2 focus-visible:outline-offset-2 active:opacity-75"
+			>
+				<img
+					src={banner}
+					alt=""
+					width="240"
+					height="64"
+					loading="lazy"
+					class="w-full h-auto min-h-28 max-h-40 object-cover [image-rendering:pixelated] border-b border-zinc-300 dark:border-zinc-700"
+				/>
+				<div class="p-4">
+					<h2 class="flex items-center justify-between text-lg font-bold underline-offset-4 group-hover:underline group-focus-visible:underline">
+						{name}
+						<Icon name="arrow" class="size-5 -rotate-45 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5" />
+					</h2>
+					<p class="mt-1 text-zinc-600 dark:text-zinc-400">{description}</p>
+				</div>
+			</a>
+		))}
+	</div>
+</Section>
